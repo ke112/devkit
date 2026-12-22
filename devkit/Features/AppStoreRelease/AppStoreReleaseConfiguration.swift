@@ -115,23 +115,29 @@ struct AppStoreReleaseConfiguration: Codable, Equatable {
 }
 
 enum AppStoreReleaseConfigurationFile {
-    static let gameWaveDocumentID = "AGU2wyuJjixbGOkPiuCc3J5tn5d"
-
-    static func gameWaveExampleURL() throws -> URL {
-        guard let url = Bundle.main.url(forResource: "feishu-profile-\(gameWaveDocumentID)", withExtension: "json") else {
+    static func profileExampleURL() throws -> URL {
+        guard let url = Bundle.main.url(forResource: "feishu-profile", withExtension: "json") else {
             throw CocoaError(.fileNoSuchFile)
         }
         return url
     }
 
-    static func editableGameWaveProfile(in storageDirectory: URL) throws -> URL {
-        let directory = storageDirectory.appending(path: "feishu-profiles", directoryHint: .isDirectory)
-        let url = directory.appending(path: "\(gameWaveDocumentID).json")
+    static func editableProfile(in storageDirectory: URL, sheetURL: String?) throws -> URL {
         let manager = FileManager.default
+        let link = sheetURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let sheet = URL(string: link), sheet.scheme?.lowercased() == "https", sheet.host != nil,
+           sheet.path.range(of: #"^/(wiki|sheets|spreadsheets)/[A-Za-z0-9_-]+/?$"#, options: .regularExpression) != nil {
+            let custom = storageDirectory.appending(path: "feishu-profiles/\(sheet.lastPathComponent).json")
+            if manager.fileExists(atPath: custom.path) {
+                return custom
+            }
+        }
+
+        let url = storageDirectory.appending(path: "feishu-profile.json")
         if !manager.fileExists(atPath: url.path) {
-            try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+            try manager.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
             do {
-                try manager.copyItem(at: gameWaveExampleURL(), to: url)
+                try manager.copyItem(at: profileExampleURL(), to: url)
             } catch let error as CocoaError where error.code == .fileWriteFileExists {
                 return url
             }

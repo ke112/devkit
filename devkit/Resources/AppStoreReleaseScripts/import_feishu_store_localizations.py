@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-按文档规则，从飞书链接指定的子表导入 App Store 多语种 metadata.json。
-文档映射保存在 --config 旁的 feishu-profiles/<文档标识>.json，同名本地规则优先于内置规则。
+按表头从飞书链接指定的子表导入 App Store 多语种 metadata.json。
+默认使用通用规则 feishu-profile.json，已有的 feishu-profiles/<文档标识>.json 优先。
 
 示例：
 python3 import_feishu_store_localizations.py --config app_store_connect.json --dry-run
@@ -66,6 +66,7 @@ class DocumentProfile:
     locale_map: dict[str, str]
     layout: str
     sheet_range: str
+    optional_headers: frozenset[str] = frozenset()
 
 
 def document_target(url: str) -> tuple[str, str]:
@@ -104,6 +105,12 @@ def parse_profile(data: Any) -> DocumentProfile:
         raise ValueError('缺少语种表头（language_header）')
     language_header = normalize_header(data['language_header'])
     fields = string_map(data.get('fields'), 'fields')
+    optional = data.get('optional_fields', {})
+    if optional != {}:
+        optional = string_map(optional, 'optional_fields')
+    if fields.keys() & optional.keys():
+        raise ValueError('fields 和 optional_fields 不能包含相同表头')
+    fields.update(optional)
     if not language_header or language_header in fields:
         raise ValueError('语种表头不能为空或与物料表头相同')
     for target in fields.values():
@@ -117,15 +124,20 @@ def parse_profile(data: Any) -> DocumentProfile:
     sheet_range = data.get('range', DEFAULT_SHEET_RANGE)
     if not isinstance(sheet_range, str) or not re.fullmatch(r'[A-Z]+[1-9]\d*:[A-Z]+[1-9]\d*', sheet_range):
         raise ValueError('读取范围请填写 A1:H200 形式的子表范围')
-    return DocumentProfile(language_header, fields, locale_mapping(data.get('locale_map')), layout, sheet_range)
+    return DocumentProfile(
+        language_header, fields, locale_mapping(data.get('locale_map')),
+        layout, sheet_range, frozenset(optional),
+    )
 
 
 def load_profile(directory: Path, document: str) -> DocumentProfile:
-    local = directory / 'feishu-profiles' / f'{document}.json'
-    path = local if local.exists() else SCRIPT_DIR / f'feishu-profile-{document}.json'
+    override = directory / 'feishu-profiles' / f'{document}.json'
+    local = directory / 'feishu-profile.json'
+    path = override if override.exists() else local
+    if not path.exists():
+        path = SCRIPT_DIR / 'feishu-profile.json'
     if not path.is_file():
-        guide = SCRIPT_DIR / 'feishu-import-guide.md'
-        raise ValueError(f'此飞书文档尚无字段映射，请配置 {local}。填表说明见 {guide}')
+        raise ValueError(f'找不到有效的飞书导入规则文件: {path}')
     try:
         return parse_profile(json.loads(path.read_text(encoding='utf-8')))
     except ValueError as exc:
@@ -249,12 +261,18 @@ def parse_store_metadata(
 
     for label in [profile.language_header, *profile.fields]:
         if label not in headers:
+            if label in profile.optional_headers:
+                continue
             raise ValueError(f'当前子表缺少规则指定的表头: {label}')
         if headers.count(label) > 1:
             raise ValueError(f'当前子表包含重复表头: {label}')
 
     language_column = headers.index(profile.language_header)
-    field_columns = {headers.index(label): target for label, target in profile.fields.items()}
+    field_columns = {
+        index: profile.fields[label]
+        for index, label in enumerate(headers)
+        if label in profile.fields
+    }
     locale_map = configured_locales or profile.locale_map
     payload: dict[str, dict[str, Any]] = {}
     for record in records:
@@ -450,10 +468,12 @@ def main() -> int:
 
     document, sheet_id = document_target(feishu_sheet_url)
     profile = load_profile(config_path.parent, document)
-    print(f'读取飞书文档 {document} 的子表 {sheet_id}，导入字段: {", ".join(profile.fields)}')
+    print(f'读取飞书文档 {document} 的子表 {sheet_id}')
     rows = fetch_sheet_rows(feishu_sheet_url, sheet_id, args.range or profile.sheet_range, lark_identity)
     payload = parse_store_metadata(rows, profile, config.locale_map)
-    print(f'解析到 {len(payload)} 个语种，输出目录: {output_dir}')
+    imported_fields = {key for item in payload.values() for key in item}
+    labels = [label for label, key in profile.fields.items() if key in imported_fields]
+    print(f'解析到 {len(payload)} 个语种，导入字段: {", ".join(labels)}，输出目录: {output_dir}')
 
     write_metadata_files(
         payload=payload,
@@ -461,7 +481,10 @@ def main() -> int:
         disabled_locales=config.disabled_locales,
         selected_locales=set(args.locale),
         dry_run=bool(args.dry_run),
-        default_name=config.default_name if 'name' in profile.fields.values() else None,
+        default_name=config.default_name if any(
+            key == 'name' and label not in profile.optional_headers
+            for label, key in profile.fields.items()
+        ) else None,
     )
     return 0
 

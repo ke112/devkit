@@ -5,6 +5,13 @@
   "fields": {
     "更新描述": "whatsNew"
   },
+  "optional_fields": {
+    "App名": "name",
+    "副标题": "subtitle",
+    "推广文本": "promotionalText",
+    "描述": "description",
+    "关键词": "keywords"
+  },
   "locale_map": {
     "英语": "en-US",
     "英文": "en-US",

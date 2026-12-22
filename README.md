@@ -28,9 +28,9 @@ DevKit 是一个原生 macOS 开发工具集合，包含 iOS 模拟器管理、�
 
 ### iOS App 发版
 
-在「飞书表格」粘贴本次发版子表的链接，点「导入物料」。DevKit 按文档标识匹配独立的 JSON 配置，只读取链接指定的子表。表头改名时更新配置中的字段映射，下次导入即生效。见[填表与接入说明](devkit/Resources/AppStoreReleaseScripts/feishu-import-guide.md)。
+在「飞书表格」粘贴本次发版子表的链接，点「导入物料」。DevKit 只读取链接指定的子表，按「语言」匹配语种，导入 App 名、更新描述、副标题、推广文本、描述和关键词。缺少可选列或单元格为空时，保留对应的本地值。换文档、换子表或调整列顺序都无需重新配置。见[填表与接入说明](devkit/Resources/AppStoreReleaseScripts/feishu-import-guide.md)。
 
-右上角「示例配置」集中展示 GameWave 物料规则、App Store Connect 配置和飞书填表说明。在「GameWave 物料规则」点「编辑本地规则」可直接打开生效的 JSON 文件。
+右上角「示例配置」集中展示物料规则、App Store Connect 配置和飞书填表说明。在「物料规则」点「编辑本地规则」可修改通用规则。文档已有专属规则时，会打开该文档的规则文件。
 
 ### iOS 模拟器管理
 

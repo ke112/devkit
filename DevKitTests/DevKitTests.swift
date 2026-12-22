@@ -1401,20 +1401,29 @@ struct DevKitTests {
         )
     }
 
-    @Test func gameWaveRuleEditorOpensImporterOverrideAndPreservesEdits() throws {
+    @Test func feishuRuleEditorSharesDefaultsAndRespectsExistingOverrides() throws {
         let storage = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: storage) }
-        let example = try AppStoreReleaseConfigurationFile.exampleConfiguration()
-        let documentID = try #require(URL(string: example.importSettings.feishuSheetURL)?.lastPathComponent)
-        let profile = try AppStoreReleaseConfigurationFile.editableGameWaveProfile(in: storage)
-        #expect(profile == storage.appending(path: "feishu-profiles/\(documentID).json"))
-        let bundledData = try Data(contentsOf: AppStoreReleaseConfigurationFile.gameWaveExampleURL())
+        let first = "https://example.feishu.cn/wiki/First?renamingWikiNode=false&sheet=one"
+        let second = "https://example.feishu.cn/sheets/Second?sheet=two"
+        let profile = try AppStoreReleaseConfigurationFile.editableProfile(in: storage, sheetURL: first)
+        #expect(profile == storage.appending(path: "feishu-profile.json"))
+        let bundledData = try Data(contentsOf: AppStoreReleaseConfigurationFile.profileExampleURL())
         #expect(try Data(contentsOf: profile) == bundledData)
         let editedData = Data(String(decoding: bundledData, as: UTF8.self)
             .replacingOccurrences(of: "更新描述", with: "版本亮点").utf8)
         try editedData.write(to: profile)
-        let reopened = try AppStoreReleaseConfigurationFile.editableGameWaveProfile(in: storage)
-        #expect(try Data(contentsOf: reopened) == editedData)
+        let shared = try AppStoreReleaseConfigurationFile.editableProfile(in: storage, sheetURL: second)
+        #expect(shared == profile)
+        #expect(try Data(contentsOf: shared) == editedData)
+
+        let custom = storage.appending(path: "feishu-profiles/Second.json")
+        try FileManager.default.createDirectory(at: custom.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try bundledData.write(to: custom)
+        let reopened = try AppStoreReleaseConfigurationFile.editableProfile(in: storage, sheetURL: second)
+        #expect(reopened == custom)
+        #expect(try Data(contentsOf: reopened) == bundledData)
+        #expect(try Data(contentsOf: profile) == editedData)
     }
 
     @Test func appStoreReleaseConfigurationPreservesEveryField() throws {

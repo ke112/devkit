@@ -39,7 +39,7 @@ struct AppStoreReleaseView: View {
                 } label: {
                     Label("示例配置", systemImage: "doc.text.magnifyingglass")
                 }
-                .help("查看发版示例、编辑 GameWave 规则和阅读填表说明")
+                .help("查看发版示例、编辑物料规则和阅读填表说明")
             }
         }
         .confirmationDialog(
@@ -101,7 +101,10 @@ struct AppStoreReleaseView: View {
             shouldExportExampleAfterDismiss = false
             isExportingExample = true
         }) {
-            AppStoreConfigurationExampleView(storageDirectory: model.storageDirectoryURL) { content, filename in
+            AppStoreConfigurationExampleView(
+                storageDirectory: model.storageDirectoryURL,
+                sheetURL: model.configuration?.importSettings.feishuSheetURL
+            ) { content, filename in
                 exampleDocument = AppStoreConfigurationDocument(data: Data(content.utf8))
                 exampleFilename = filename
                 shouldExportExampleAfterDismiss = true
@@ -640,13 +643,13 @@ private struct AppStoreConfigurationDocument: FileDocument {
 
 private struct AppStoreConfigurationExampleView: View {
     private enum Example: String, CaseIterable {
-        case gameWave = "GameWave 物料规则"
+        case profile = "物料规则"
         case appStore = "App Store Connect"
         case guide = "飞书填表说明"
 
         var filename: String {
             switch self {
-            case .gameWave: "\(AppStoreReleaseConfigurationFile.gameWaveDocumentID).json"
+            case .profile: "feishu-profile.json"
             case .appStore: "app_store_connect.example.json"
             case .guide: "feishu-import-guide.md"
             }
@@ -654,8 +657,8 @@ private struct AppStoreConfigurationExampleView: View {
 
         func load() throws -> String {
             switch self {
-            case .gameWave:
-                return try String(contentsOf: AppStoreReleaseConfigurationFile.gameWaveExampleURL(), encoding: .utf8)
+            case .profile:
+                return try String(contentsOf: AppStoreReleaseConfigurationFile.profileExampleURL(), encoding: .utf8)
             case .appStore:
                 let configuration = try AppStoreReleaseConfigurationFile.exampleConfiguration()
                 return String(decoding: try AppStoreReleaseConfigurationFile.encodedData(configuration), as: UTF8.self)
@@ -669,10 +672,11 @@ private struct AppStoreConfigurationExampleView: View {
     }
 
     @Environment(\.dismiss) private var dismiss
-    @State private var selection = Example.gameWave
+    @State private var selection = Example.profile
     @State private var content = ""
     @State private var errorMessage: String?
     let storageDirectory: URL
+    let sheetURL: String?
     let onDownload: (String, String) -> Void
 
     var body: some View {
@@ -691,8 +695,8 @@ private struct AppStoreConfigurationExampleView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                if selection == .gameWave {
-                    Text("下方是内置示例。点「编辑本地规则」修改实际使用的 JSON，保存后下次导入即生效。")
+                if selection == .profile {
+                    Text("相同表头的文档共用一份规则。点「编辑本地规则」修改通用规则，已有专属规则的文档会打开自己的文件。")
                         .foregroundStyle(.secondary)
                 } else if selection == .appStore {
                     Text("下载后可编辑，再通过右上角「导入配置」加载。")
@@ -716,11 +720,14 @@ private struct AppStoreConfigurationExampleView: View {
                     Button("下载示例") { onDownload(content, selection.filename) }
                         .disabled(content.isEmpty)
                     Spacer()
-                    if selection == .gameWave {
+                    if selection == .profile {
                         Button("编辑本地规则") {
                             Task {
                                 do {
-                                    let url = try AppStoreReleaseConfigurationFile.editableGameWaveProfile(in: storageDirectory)
+                                    let url = try AppStoreReleaseConfigurationFile.editableProfile(
+                                        in: storageDirectory,
+                                        sheetURL: sheetURL
+                                    )
                                     guard let editor = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") else {
                                         throw CocoaError(.fileNoSuchFile)
                                     }
