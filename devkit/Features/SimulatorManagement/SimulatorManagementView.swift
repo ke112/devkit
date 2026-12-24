@@ -221,7 +221,7 @@ struct SimulatorManagementView: View {
                                     .foregroundColor(.green.opacity(0.8))
                             }
                             .buttonStyle(.plain)
-                            .disabled(isDeletingRuntime)
+                            .disabled(simulatorManager.isOperating)
                             .help(isDeletingRuntime ? deleteProgressText : "选择要创建的模拟器范围")
 
                             // 删除按钮
@@ -234,7 +234,7 @@ struct SimulatorManagementView: View {
                                     .foregroundColor(.red.opacity(0.8))
                             }
                             .buttonStyle(.plain)
-                            .disabled(isDeletingRuntime)
+                            .disabled(simulatorManager.isOperating)
                             .help(
                                 isDeletingRuntime
                                     ? deleteProgressText
@@ -347,7 +347,11 @@ struct SimulatorManagementView: View {
         ) {
             if let group = runtimeToDelete, !group.devices.isEmpty {
                 Button("仅删除模拟器设备", role: .destructive) {
-                    simulatorManager.deleteDevicesForRuntime(group.runtime, deleteRuntime: false) {
+                    toastMessage = "正在删除 \(group.displayName) 的 \(group.devices.count) 个模拟器..."
+                    withAnimation {
+                        showingToast = true
+                    }
+                    simulatorManager.deleteDevicesForRuntime(group, deleteRuntime: false) {
                         success in
                         toastMessage =
                             success
@@ -357,16 +361,16 @@ struct SimulatorManagementView: View {
                             showingToast = true
                         }
                     }
-                    toastMessage = "正在删除 \(group.displayName) 的 \(group.devices.count) 个模拟器..."
-                    withAnimation {
-                        showingToast = true
-                    }
                     runtimeToDelete = nil
                 }
             }
             Button("彻底删除（含 Runtime 镜像）", role: .destructive) {
                 if let group = runtimeToDelete {
-                    simulatorManager.deleteDevicesForRuntime(group.runtime, deleteRuntime: true) {
+                    toastMessage = "正在彻底删除 \(group.displayName) 及其 Runtime..."
+                    withAnimation {
+                        showingToast = true
+                    }
+                    simulatorManager.deleteDevicesForRuntime(group, deleteRuntime: true) {
                         success in
                         toastMessage =
                             success
@@ -375,10 +379,6 @@ struct SimulatorManagementView: View {
                         withAnimation {
                             showingToast = true
                         }
-                    }
-                    toastMessage = "正在彻底删除 \(group.displayName) 及其 Runtime..."
-                    withAnimation {
-                        showingToast = true
                     }
                 }
                 runtimeToDelete = nil
@@ -409,7 +409,7 @@ struct DeviceRow: View {
 
     var body: some View {
         let isDeviceOperating = simulatorManager.operatingDeviceUDID == device.udid
-        let isRuntimeDeleting = simulatorManager.deletingRuntimeIdentifier == device.runtime
+        let isRuntimeDeleting = simulatorManager.deletingRuntimeIdentifier == simulatorVersionIdentifier(device.runtime)
         let isActionDisabled = simulatorManager.isOperating || isRuntimeDeleting
 
         HStack(spacing: 0) {

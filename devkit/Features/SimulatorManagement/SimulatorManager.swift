@@ -695,13 +695,13 @@ class SimulatorManager: ObservableObject, ErrorHandler {
         return allDevices
     }
 
-    private func buildSortedDeviceGroups(
+    func buildSortedDeviceGroups(
         from devices: [SimulatorDevice],
         installedRuntimes: Set<String>
     ) -> [DeviceGroup] {
         var groups: [String: DeviceGroup] = [:]
 
-        for runtime in installedRuntimes {
+        for runtime in Set(installedRuntimes.map(simulatorVersionIdentifier)) {
             let displayName = formatRuntimeName(runtime)
             groups[runtime] = DeviceGroup(
                 runtime: runtime,
@@ -711,7 +711,7 @@ class SimulatorManager: ObservableObject, ErrorHandler {
         }
 
         for device in devices {
-            let runtimeKey = device.runtime
+            let runtimeKey = simulatorVersionIdentifier(device.runtime)
             let displayName = formatRuntimeName(runtimeKey)
 
             if groups[runtimeKey] == nil {
@@ -906,7 +906,7 @@ class SimulatorManager: ObservableObject, ErrorHandler {
     /// 格式化运行时名称，便于显示
     /// 例如从 "com.apple.CoreSimulator.SimRuntime.iOS-17-5" 提取出 "iOS 17.5"
     private func formatRuntimeName(_ runtime: String) -> String {
-        if let match = runtime.range(of: "iOS-(\\d+)-(\\d+)", options: .regularExpression) {
+        if let match = runtime.range(of: #"iOS-[0-9]+-[0-9]+(?:-[0-9]+)?"#, options: .regularExpression) {
             let matched = runtime[match]
             let formatted =
                 matched
@@ -1382,401 +1382,72 @@ class SimulatorManager: ObservableObject, ErrorHandler {
         refreshDevices()
     }
     
-    /// 删除指定 runtime 版本的所有模拟器
-    /// - Parameters:
-    ///   - runtime: runtime 标识符，如 "com.apple.CoreSimulator.SimRuntime.iOS-17-5"
-    ///   - deleteRuntime: 是否同时删除 iOS Runtime 镜像（彻底删除）
+    /// 按确认框显示的版本和设备范围删除，单台操作仍使用原始 Runtime 标识。
     func deleteDevicesForRuntime(
-        _ runtime: String,
+        _ group: DeviceGroup,
         deleteRuntime: Bool = false,
         completion: ((Bool) -> Void)? = nil
     ) {
-        PerformanceMonitor.shared.logInfo("开始删除 runtime: \(runtime), deleteRuntime: \(deleteRuntime)")
-
+        guard !isOperating, !group.devices.contains(where: \.isPlaceholder) else {
+            handleError(SimulatorError.commandExecutionFailed("当前有操作正在执行或设备信息不完整，请刷新后重试"))
+            completion?(false)
+            return
+        }
         isOperating = true
-        deletingRuntimeIdentifier = runtime
+        deletingRuntimeIdentifier = group.runtime
         deletingRuntimeIncludesRuntime = deleteRuntime
 
-        // 在后台线程执行删除操作
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self = self else { return }
-
-            var deletionSucceeded = true
-
-            // 1. 直接从系统获取该 runtime 下的所有真实设备（不依赖缓存）
-            let devicesToDelete = self.getDevicesForRuntime(runtime)
-
-            if devicesToDelete.isEmpty {
-                PerformanceMonitor.shared.logInfo("未找到 runtime \(runtime) 对应的任何设备")
-            } else {
-                PerformanceMonitor.shared.logInfo("找到 \(devicesToDelete.count) 台设备需要删除")
-            }
-
-            // 2. 过滤掉占位设备（无真实 UDID 的设备无法删除）
-            let realDevices = devicesToDelete.filter { !$0.isPlaceholder }
-            if realDevices.count < devicesToDelete.count {
-                let skipped = devicesToDelete.count - realDevices.count
-                PerformanceMonitor.shared.logInfo("跳过 \(skipped) 台占位设备（无真实 UDID，无法删除）")
-                if realDevices.isEmpty {
-                    PerformanceMonitor.shared.logInfo("所有设备均为占位设备，无法执行删除。请尝试重启 Xcode 后重试。")
-                    deletionSucceeded = false
-                }
-            }
-
-            // 3. 删除所有真实设备
-            for device in realDevices {
-                PerformanceMonitor.shared.logInfo("正在删除设备: \(device.name) (UDID: \(device.udid), State: \(device.state))")
-
-                // 如果设备正在运行，先关闭
-                if device.state == "Booted" {
-                    PerformanceMonitor.shared.logInfo("设备正在运行，先关闭: \(device.udid)")
-                    if self.executeSimctlCommand(arguments: ["shutdown", device.udid]) == false {
-                        PerformanceMonitor.shared.logInfo("关闭设备失败: \(device.udid)")
-                        // 关闭失败不标记 deletionSucceeded = false，继续尝试删除
-                    }
-                    // 等待关闭完成
-                    Thread.sleep(forTimeInterval: 0.5)
-                }
-
-                // 删除设备
-                PerformanceMonitor.shared.logInfo("执行删除: \(device.udid)")
-                if self.executeSimctlCommand(arguments: ["delete", device.udid]) == false {
-                    PerformanceMonitor.shared.logInfo("删除设备失败: \(device.udid)")
-                    deletionSucceeded = false
-                } else {
-                    PerformanceMonitor.shared.logInfo("删除设备成功: \(device.udid)")
-                }
-            }
-
-            // 4. 如果需要，删除 Runtime 镜像
-            if deleteRuntime {
-                // 等待设备删除完成
-                Thread.sleep(forTimeInterval: 1.0)
-
-                // 获取 Runtime 删除标识并删除
-                let deletionIdentifier = self.getRuntimeDeletionIdentifier(for: runtime)
-                PerformanceMonitor.shared.logInfo("删除 Runtime 标识: \(deletionIdentifier)")
-                if self.deleteRuntime(identifier: deletionIdentifier, runtimeIdentifier: runtime) == false {
-                    deletionSucceeded = false
-                }
-            }
-
-            PerformanceMonitor.shared.logInfo("删除操作完成，结果: \(deletionSucceeded)")
-
-            // 完成后刷新设备列表
+            guard let self else { return }
+            let deletion = SimulatorVersionDeletion(
+                runtime: group.runtime,
+                confirmedUDIDs: Set(group.devices.map(\.udid)),
+                run: self.runSimctlCommand
+            )
+            let result = Result { try deletion.perform(includingRuntime: deleteRuntime) }
             DispatchQueue.main.async {
                 self.isOperating = false
                 self.deletingRuntimeIdentifier = nil
                 self.deletingRuntimeIncludesRuntime = false
                 self.forceRefresh()
-                completion?(deletionSucceeded)
-            }
-        }
-    }
-
-    /// 直接从系统获取指定 runtime 的所有设备（不依赖缓存）
-    private func getDevicesForRuntime(_ runtime: String) -> [SimulatorDevice] {
-        PerformanceMonitor.shared.logInfo("getDevicesForRuntime: 开始获取 runtime=\(runtime) 的设备")
-
-        // 优先尝试 JSON 格式
-        if let devices = tryGetDevicesJsonFormat(timeoutSeconds: 8.0) {
-            let filtered = devices.filter { $0.runtime == runtime }
-            PerformanceMonitor.shared.logInfo("getDevicesForRuntime: JSON 成功，获取到 \(devices.count) 台设备，过滤后 \(filtered.count) 台属于 \(runtime)")
-            return filtered
-        }
-
-        // JSON 失败，尝试文本格式
-        PerformanceMonitor.shared.logInfo("getDevicesForRuntime: JSON 失败，尝试文本格式...")
-        if let devices = tryGetDevicesTextFormat(timeoutSeconds: 15.0) {
-            let filtered = devices.filter { $0.runtime == runtime }
-            PerformanceMonitor.shared.logInfo("getDevicesForRuntime: 文本成功，获取到 \(devices.count) 台设备，过滤后 \(filtered.count) 台属于 \(runtime)")
-            // 打印前几台设备的信息用于调试
-            for (index, device) in filtered.prefix(3).enumerated() {
-                PerformanceMonitor.shared.logInfo("  设备\(index): name=\(device.name), udid=\(device.udid), state=\(device.state), isPlaceholder=\(device.isPlaceholder)")
-            }
-            return filtered
-        }
-
-        PerformanceMonitor.shared.logInfo("getDevicesForRuntime: JSON 和文本格式都失败，返回空数组")
-        return []
-    }
-
-    /// 尝试用 JSON 格式获取设备列表
-    private func tryGetDevicesJsonFormat(timeoutSeconds: Double) -> [SimulatorDevice]? {
-        let process = Process()
-        let pipe = Pipe()
-
-        process.executableURL = URL(fileURLWithPath: configuredSimctlExecutablePath())
-        process.arguments = configuredSimctlArguments(["list", "devices", "-j"])
-        process.standardOutput = pipe
-        process.standardError = pipe
-
-        var didTimeout = false
-        var terminationOccurred = false
-
-        let timeoutWorkItem = DispatchWorkItem { [weak process] in
-            guard let process = process, !terminationOccurred else { return }
-            didTimeout = true
-            if process.isRunning {
-                process.terminate()
-            }
-        }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeoutSeconds, execute: timeoutWorkItem)
-
-        do {
-            let data = try SimulatorProcessCapture.run(process, outputPipe: pipe)
-            terminationOccurred = true
-            timeoutWorkItem.cancel()
-
-            if didTimeout {
-                PerformanceMonitor.shared.logInfo("getDevices: JSON 格式超时（\(Int(timeoutSeconds))秒）")
-                return nil
-            }
-
-            if data.isEmpty {
-                PerformanceMonitor.shared.logInfo("getDevices: JSON 格式返回空数据")
-                return nil
-            }
-
-            PerformanceMonitor.shared.logInfo("getDevices: JSON 格式成功，获取到 \(data.count) 字节")
-
-            let decoder = JSONDecoder()
-            let result = try decoder.decode(SimctlListResponse.self, from: data)
-            let devices = buildSortedDevices(from: result)
-            PerformanceMonitor.shared.logInfo("getDevices: JSON 解析出 \(devices.count) 台设备")
-            return devices
-        } catch {
-            terminationOccurred = true
-            timeoutWorkItem.cancel()
-            PerformanceMonitor.shared.logInfo("getDevices: JSON 格式失败 - \(error.localizedDescription)")
-            return nil
-        }
-    }
-
-    /// 尝试用文本格式获取设备列表
-    private func tryGetDevicesTextFormat(timeoutSeconds: Double) -> [SimulatorDevice]? {
-        let process = Process()
-        let pipe = Pipe()
-
-        process.executableURL = URL(fileURLWithPath: configuredSimctlExecutablePath())
-        process.arguments = configuredSimctlArguments(["list", "devices"])
-        process.standardOutput = pipe
-        process.standardError = pipe
-
-        var didTimeout = false
-        var terminationOccurred = false
-
-        let timeoutWorkItem = DispatchWorkItem { [weak process] in
-            guard let process = process, !terminationOccurred else { return }
-            didTimeout = true
-            if process.isRunning {
-                process.terminate()
-            }
-        }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeoutSeconds, execute: timeoutWorkItem)
-
-        do {
-            let data = try SimulatorProcessCapture.run(process, outputPipe: pipe)
-            terminationOccurred = true
-            timeoutWorkItem.cancel()
-
-            if didTimeout {
-                PerformanceMonitor.shared.logInfo("getDevices: 文本格式超时（\(Int(timeoutSeconds))秒）")
-                return nil
-            }
-
-            guard !data.isEmpty, let output = String(data: data, encoding: .utf8) else {
-                PerformanceMonitor.shared.logInfo("getDevices: 文本格式返回空数据")
-                return nil
-            }
-
-            PerformanceMonitor.shared.logInfo("getDevices: 文本格式成功，获取到 \(output.count) 字符")
-
-            // 使用空的缓存构建设备列表（因为我们需要真实 UDID）
-            let originalCache = self.deviceCache
-            self.deviceCache = []  // 临时清空，确保生成真实 UDID
-            let devices = parseTextFormatDevices(output)
-            self.deviceCache = originalCache  // 恢复缓存
-
-            PerformanceMonitor.shared.logInfo("getDevices: 文本格式解析出 \(devices.count) 台设备")
-            return devices
-        } catch {
-            terminationOccurred = true
-            timeoutWorkItem.cancel()
-            PerformanceMonitor.shared.logDebug("getDevices: 文本格式失败 - \(error.localizedDescription)")
-            return nil
-        }
-    }
-    
-    /// 获取 Runtime 删除标识。
-    ///
-    /// `simctl runtime delete` 对 disk image runtime 需要 image UUID。不同 Xcode
-    /// 版本的 `simctl runtime list -j` JSON 结构不完全一致，这里递归匹配 runtime 信息；
-    /// 如果拿不到 image UUID，则回退使用传入的 runtime identifier。
-    /// - Parameter runtimeIdentifier: runtime 标识符，如 "com.apple.CoreSimulator.SimRuntime.iOS-17-5"
-    /// - Returns: Runtime 删除标识，优先 UUID，其次 runtime identifier
-    private func getRuntimeDeletionIdentifier(for runtimeIdentifier: String) -> String {
-        do {
-            let process = Process()
-            let pipe = Pipe()
-            
-        process.executableURL = URL(fileURLWithPath: configuredSimctlExecutablePath())
-        process.arguments = configuredSimctlArguments(["runtime", "list", "-j"])
-            process.standardOutput = pipe
-            process.standardError = FileHandle.nullDevice
-            
-            try process.run()
-            process.waitUntilExit()
-            
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            
-            let json = try JSONSerialization.jsonObject(with: data)
-            if let deletionIdentifier = findRuntimeDeletionIdentifier(in: json, matching: runtimeIdentifier) {
-                return deletionIdentifier
-            }
-        } catch {
-            print("获取 Runtime 删除标识失败: \(error.localizedDescription)")
-        }
-        return runtimeIdentifier
-    }
-
-    private func findRuntimeDeletionIdentifier(in value: Any, matching runtimeIdentifier: String) -> String? {
-        if let dictionary = value as? [String: Any] {
-            let identifiers = [
-                dictionary["runtimeIdentifier"],
-                dictionary["bundleIdentifier"],
-                dictionary["identifier"],
-            ].compactMap { $0 as? String }
-
-            if identifiers.contains(runtimeIdentifier) {
-                return runtimeDeletionIdentifier(from: dictionary, fallback: runtimeIdentifier)
-            }
-
-            for child in dictionary.values {
-                if let identifier = findRuntimeDeletionIdentifier(in: child, matching: runtimeIdentifier) {
-                    return identifier
-                }
-            }
-        } else if let array = value as? [Any] {
-            for child in array {
-                if let identifier = findRuntimeDeletionIdentifier(in: child, matching: runtimeIdentifier) {
-                    return identifier
+                switch result {
+                case .success:
+                    completion?(true)
+                case .failure(let error):
+                    self.handleError(error)
+                    completion?(false)
                 }
             }
         }
-
-        return nil
     }
 
-    private func runtimeDeletionIdentifier(from dictionary: [String: Any], fallback: String) -> String {
-        let candidates = [
-            dictionary["uuid"],
-            dictionary["UUID"],
-            dictionary["imageIdentifier"],
-            dictionary["identifier"],
-        ].compactMap { $0 as? String }
-
-        return candidates.first { $0 != fallback } ?? fallback
-    }
-    
-    /// 删除 Runtime 镜像。
-    /// `simctl runtime delete` 需要 runtime disk image UUID，且应以当前用户执行；
-    /// 通过 AppleScript 提权执行会切到 root 的 CoreSimulator 上下文，可能返回成功但没有删除当前用户看到的 Runtime。
-    /// - Parameters:
-    ///   - identifier: Runtime disk image 删除标识
-    ///   - runtimeIdentifier: Runtime 标识符，如 "com.apple.CoreSimulator.SimRuntime.iOS-17-5"
-    private func deleteRuntime(identifier: String, runtimeIdentifier: String) -> Bool {
-        let result = runSimctlCommand(arguments: ["runtime", "delete", identifier], timeoutSeconds: 120.0)
-
-        guard result.succeeded else {
-            let output = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
-            let message = output.isEmpty ? "退出码 \(result.terminationStatus)" : output
-            PerformanceMonitor.shared.logInfo("删除 Runtime 失败: \(message)")
-            DispatchQueue.main.async {
-                self.handleError(SimulatorError.commandExecutionFailed("删除 Runtime 失败：\(message)。可手动执行: xcrun simctl runtime delete \(identifier)"))
-            }
-            return false
-        }
-
-        if waitUntilRuntimeDeleted(runtimeIdentifier, timeoutSeconds: 60.0) {
-            PerformanceMonitor.shared.logInfo("Runtime \(identifier) 删除成功")
-            return true
-        }
-
-        let message = "删除命令已执行，但系统仍报告 Runtime 存在"
-        PerformanceMonitor.shared.logInfo("\(message): \(runtimeIdentifier)")
-        DispatchQueue.main.async {
-            self.handleError(SimulatorError.commandExecutionFailed("\(message)。可手动执行: xcrun simctl runtime delete \(identifier)"))
-        }
-        return false
-    }
-
-    private struct SimctlCommandResult {
-        let terminationStatus: Int32
-        let output: String
-
-        var succeeded: Bool {
-            terminationStatus == 0
-        }
-    }
-
-    private func runSimctlCommand(arguments: [String], timeoutSeconds: Double) -> SimctlCommandResult {
+    private func runSimctlCommand(arguments: [String], timeoutSeconds: Double) throws -> Data {
         let process = Process()
         let pipe = Pipe()
 
         process.executableURL = URL(fileURLWithPath: configuredSimctlExecutablePath())
         process.arguments = configuredSimctlArguments(arguments)
         process.standardOutput = pipe
-        process.standardError = pipe
+        // 查询时只解析 stdout，避免 Xcode 的诊断文字混入 JSON。
+        if !arguments.contains("-j") {
+            process.standardError = pipe
+        }
 
-        var didTimeout = false
-        var terminationOccurred = false
-
-        let timeoutWorkItem = DispatchWorkItem { [weak process] in
-            guard let process = process, !terminationOccurred else { return }
-            didTimeout = true
-            if process.isRunning {
+        let timeout = DispatchWorkItem { [weak process] in
+            if let process, process.isRunning {
                 process.terminate()
             }
         }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeoutSeconds, execute: timeoutWorkItem)
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeoutSeconds, execute: timeout)
+        defer { timeout.cancel() }
 
-        do {
-            try process.run()
-            process.waitUntilExit()
-            terminationOccurred = true
-            timeoutWorkItem.cancel()
-
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            let output = String(data: data, encoding: .utf8) ?? ""
-
-            if didTimeout {
-                return SimctlCommandResult(terminationStatus: -1, output: "命令执行超时（\(Int(timeoutSeconds))秒）")
-            }
-
-            return SimctlCommandResult(terminationStatus: process.terminationStatus, output: output)
-        } catch {
-            terminationOccurred = true
-            timeoutWorkItem.cancel()
-            return SimctlCommandResult(terminationStatus: -1, output: error.localizedDescription)
+        let data = try SimulatorProcessCapture.run(process, outputPipe: pipe)
+        guard process.terminationStatus == 0 else {
+            let output = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            let reason = output.isEmpty ? "退出码 \(process.terminationStatus)" : output
+            throw SimulatorError.commandExecutionFailed("simctl \(arguments.joined(separator: " "))：\(reason)")
         }
-    }
-
-    private func waitUntilRuntimeDeleted(_ runtimeIdentifier: String, timeoutSeconds: Double) -> Bool {
-        let deadline = Date().addingTimeInterval(timeoutSeconds)
-
-        repeat {
-            if !isRuntimeInstalled(runtimeIdentifier) {
-                return true
-            }
-            Thread.sleep(forTimeInterval: 1.0)
-        } while Date() < deadline
-
-        return false
-    }
-
-    private func isRuntimeInstalled(_ runtimeIdentifier: String) -> Bool {
-        getInstalledRuntimes().contains(runtimeIdentifier)
+        return data
     }
 
     /// 在 Finder 中显示当前 Runtime 下的模拟器设备目录
@@ -1857,7 +1528,7 @@ class SimulatorManager: ObservableObject, ErrorHandler {
                 if self?.createSimulatorDevice(
                     name: deviceType.name,
                     deviceType: deviceType.identifier,
-                    runtime: runtime
+                    runtime: deviceType.runtime
                 ) != nil {
                     createdCount += 1
                 }
@@ -1877,53 +1548,33 @@ class SimulatorManager: ObservableObject, ErrorHandler {
     /// - Returns: 支持的设备类型数组
     private func getSupportedDeviceTypes(for runtime: String) -> [SupportedDeviceType] {
         do {
-            let process = Process()
-            let pipe = Pipe()
-            
-        process.executableURL = URL(fileURLWithPath: configuredSimctlExecutablePath())
-        process.arguments = configuredSimctlArguments(["list", "runtimes", "-j"])
-            process.standardOutput = pipe
-            process.standardError = FileHandle.nullDevice
-            
-            try process.run()
-            process.waitUntilExit()
-            
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            
-            // 解析 JSON
-            if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let runtimes = json["runtimes"] as? [[String: Any]] {
-                
-                // 查找匹配的 runtime
-                for runtimeInfo in runtimes {
-                    guard let identifier = runtimeInfo["identifier"] as? String,
-                          identifier == runtime,
-                          let supportedTypes = runtimeInfo["supportedDeviceTypes"] as? [[String: Any]] else {
-                        continue
-                    }
-                    
-                    // 解析支持的设备类型
-                    var deviceTypes: [SupportedDeviceType] = []
-                    for typeInfo in supportedTypes {
-                        if let name = typeInfo["name"] as? String,
-                           let typeIdentifier = typeInfo["identifier"] as? String,
-                           let productFamily = typeInfo["productFamily"] as? String {
-                            // 只添加 iPhone 和 iPad
-                            if productFamily == "iPhone" || productFamily == "iPad" {
-                                deviceTypes.append(SupportedDeviceType(
-                                    name: name,
-                                    identifier: typeIdentifier,
-                                    productFamily: productFamily
-                                ))
-                            }
-                        }
-                    }
-                    
-                    let iPhones = deviceTypes.filter { $0.productFamily == "iPhone" }
-                    let iPads = deviceTypes.filter { $0.productFamily == "iPad" }
-                    return iPhones + iPads
+            let data = try runSimctlCommand(arguments: ["list", "runtimes", "-j"], timeoutSeconds: 8)
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let runtimes = json["runtimes"] as? [[String: Any]] else { return [] }
+
+            // 同版本可能同时提供标准和机型专用 Runtime。优先使用标准镜像支持的机型。
+            let matching = runtimes.filter { info in
+                guard let identifier = info["identifier"] as? String else { return false }
+                return simulatorVersionIdentifier(identifier) == runtime && info["isAvailable"] as? Bool != false
+            }.sorted { ($0["identifier"] as? String ?? "") < ($1["identifier"] as? String ?? "") }
+
+            var seen = Set<String>()
+            var deviceTypes: [SupportedDeviceType] = []
+            for info in matching {
+                guard let identifier = info["identifier"] as? String,
+                      let types = info["supportedDeviceTypes"] as? [[String: Any]] else { continue }
+                for type in types {
+                    guard let name = type["name"] as? String,
+                          let typeIdentifier = type["identifier"] as? String,
+                          let family = type["productFamily"] as? String,
+                          family == "iPhone" || family == "iPad",
+                          seen.insert(typeIdentifier).inserted else { continue }
+                    deviceTypes.append(SupportedDeviceType(
+                        name: name, identifier: typeIdentifier, productFamily: family, runtime: identifier
+                    ))
                 }
             }
+            return deviceTypes
         } catch {
             print("获取支持的设备类型失败: \(error.localizedDescription)")
         }
@@ -2071,6 +1722,7 @@ class SimulatorManager: ObservableObject, ErrorHandler {
         let name: String
         let identifier: String
         let productFamily: String
+        let runtime: String
     }
     
     /// 创建单个模拟器设备
