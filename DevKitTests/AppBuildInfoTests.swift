@@ -14,6 +14,12 @@ struct AppBuildInfoTests {
         #expect(AppBuildInfo.normalizedCommitHash("   \n") == nil)
     }
 
+    @Test func fullCommitHashKeepsDisplayAndCopyShort() {
+        let hash = "a1acbea" + String(repeating: "0", count: 33)
+        #expect(AppBuildInfo.normalizedCommitHash(hash + "\n") == "a1acbea")
+        #expect(AppBuildInfo.normalizedCommitHash("a1acbea9") == "a1acbea9")
+    }
+
     @Test func testHostAppEmbedsCommitHashResource() {
         #expect(AppBuildInfo.commitShortHash(from: .main) != nil)
     }

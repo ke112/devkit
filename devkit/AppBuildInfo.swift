@@ -16,7 +16,11 @@ enum AppBuildInfo {
 
     static func normalizedCommitHash(_ rawHash: String) -> String? {
         let trimmedHash = rawHash.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmedHash.isEmpty ? nil : trimmedHash
+        guard !trimmedHash.isEmpty else { return nil }
+        if trimmedHash.count == 40 || trimmedHash.count == 64 {
+            return String(trimmedHash.prefix(7))
+        }
+        return trimmedHash
     }
 
     static func copyCommitShortHashToPasteboard(from bundle: Bundle = .main) -> Bool {

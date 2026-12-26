@@ -141,7 +141,7 @@ xcodebuild test \
 
 ## 打包与安装
 
-package_release.sh 会归档并校验 Release 应用，生成并保留以下产物：
+`bash package.sh` 会归档并校验 Release 应用，生成并保留以下产物：
 
 - build/DevKit.zip
 - /Applications/DevKit.app
@@ -151,10 +151,12 @@ package_release.sh 会归档并校验 Release 应用，生成并保留以下产�
 执行：
 
 ~~~bash
-./package_release.sh
+bash package.sh
 ~~~
 
 脚本使用项目当前的 Apple Development 自动签名配置。当 /Applications 不可写时，安装阶段会请求 sudo。脚本不会自动启动应用。
+
+只需要生成应用时，执行 `bash package.sh --output-dir <已有目录>`。目录必须可写且没有同名应用。此模式仅输出签名校验通过的 DevKit.app，跳过安装、ZIP 生成和其他应用副本清理。构建时在签名前将完整 Git 提交写入 `Contents/Resources/GitCommitHash.txt`，首页设置继续展示并复制短哈希。
 
 当前产物未进行 Apple Notarization。将 ZIP 复制到其他 Mac 后，如果系统提示无法打开，可将应用放入 /Applications，再执行：
 
@@ -184,7 +186,7 @@ devkit/
 │   └── SimulatorManagement/
 └── Assets.xcassets/
 DevKitTests/
-package_release.sh
+package.sh
 ~~~
 
 模拟器、图片叠加、去除图片水印、App Store 发版、TinyPNG、WebP 和媒体压缩模块按各自流程处理数据。去除图片水印、WebP 和媒体压缩模块在本机处理文件；TinyPNG 模块会将符合条件的图片上传到 TinyPNG 进行云端压缩；模拟器模块仅调用本机 Xcode 和 CoreSimulator 工具。
