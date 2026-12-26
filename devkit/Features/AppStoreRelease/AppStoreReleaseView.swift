@@ -136,10 +136,10 @@ struct AppStoreReleaseView: View {
                 model.applyAppInfo(app)
             }
         }
-        .onChange(of: model.versionCreationRequest) { _, newValue in
+        .onChange(of: model.versionManagerRequest) { _, newValue in
             guard let newValue else { return }
             versionManagerInitialVersion = newValue
-            model.versionCreationRequest = nil
+            model.versionManagerRequest = nil
             isVersionManagerPresented = true
         }
         .onChange(of: model.configurationRevision) {
@@ -796,7 +796,8 @@ private struct AppStoreVersionManagerView: View {
                     Label("新增版本", systemImage: "plus")
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(model.isRunning || model.isVersionRequestRunning)
+                .disabled(!model.canCreateVersion)
+                .help(model.versionListing?.creationBlockedReason ?? "新增 App Store 版本")
                 Button("关闭") {
                     dismiss()
                 }
@@ -856,14 +857,12 @@ private struct AppStoreVersionManagerView: View {
         }
         .frame(minWidth: 860, minHeight: 520)
         .sheet(isPresented: $isNewVersionPresented) {
-            NewAppStoreVersionView(
-                existingVersions: Set(model.appStoreVersions.map(\.versionString)),
-                initialVersionString: newVersionInitialValue,
-                onCreate: { versionString in
+            if let listing = model.versionListing {
+                NewAppStoreVersionView(listing: listing, initialVersionString: newVersionInitialValue) { versionString in
                     model.createVersion(versionString)
                     isNewVersionPresented = false
                 }
-            )
+            }
         }
     }
 }
@@ -936,17 +935,16 @@ private struct NewAppStoreVersionView: View {
     @State private var versionString: String
     @State private var isConfirmationPresented = false
 
+    let listing: AppStoreVersionsResponse
     let onCreate: (String) -> Void
 
-    let existingVersions: Set<String>
-
     init(
-        existingVersions: Set<String>,
+        listing: AppStoreVersionsResponse,
         initialVersionString: String = "",
         onCreate: @escaping (String) -> Void
     ) {
         _versionString = State(initialValue: initialVersionString)
-        self.existingVersions = existingVersions
+        self.listing = listing
         self.onCreate = onCreate
     }
 
@@ -988,8 +986,7 @@ private struct NewAppStoreVersionView: View {
 
     private var isValidVersion: Bool {
         let value = versionString.trimmingCharacters(in: .whitespacesAndNewlines)
-        return AppStoreVersion.isValidVersionString(value)
-            && !existingVersions.contains(value)
+        return AppStoreVersion.isValidVersionString(value) && listing.canCreate(value)
     }
 }
 
@@ -1050,10 +1047,15 @@ private final class AppStoreReleaseModel {
     var alertMessage: String?
     var isFirstUse = false
     var configurationRevision = UUID()
-    var appStoreVersions: [AppStoreVersion] = []
+    private(set) var versionListing: AppStoreVersionsResponse?
+    var appStoreVersions: [AppStoreVersion] { versionListing?.versions ?? [] }
+    var canCreateVersion: Bool {
+        guard let versionListing else { return false }
+        return !isRunning && !isVersionRequestRunning && versionListing.creationBlockedReason == nil
+    }
     var isVersionRequestRunning = false
     var versionRequestStatus = "尚未读取 App Store Connect 版本"
-    var versionCreationRequest: String?
+    var versionManagerRequest: String?
     var appInfoFetchStage: AppInfoFetchStage = .idle
     var appInfoMatches: [AppStoreAppSummary] = []
     var appInfoCacheHint: String?
@@ -1101,12 +1103,13 @@ private final class AppStoreReleaseModel {
         return locales.isEmpty ? "当前配置语种" : locales.joined(separator: "、")
     }
 
-    func loadVersions() {
-        runVersionRequest(command: "list", versionString: nil)
+    func loadVersions(forMissingVersion missingVersion: String? = nil) {
+        runVersionRequest(missingVersion: missingVersion)
     }
 
     func createVersion(_ versionString: String) {
-        runVersionRequest(command: "create", versionString: versionString)
+        guard versionListing?.canCreate(versionString) == true else { return }
+        runVersionRequest(creating: versionString)
     }
 
     func fetchAppInfo() {
@@ -1306,7 +1309,7 @@ private final class AppStoreReleaseModel {
             )
             try AppStoreReleaseConfigurationFile.save(imported, to: configURL)
             configuration = imported
-            appStoreVersions = []
+            versionListing = nil
             versionRequestStatus = "配置已更新，请重新读取 App Store Connect 版本。"
             configurationRevision = UUID()
             isFirstUse = false
@@ -1400,8 +1403,7 @@ private final class AppStoreReleaseModel {
                            in: result.output,
                            expectedVersion: expectedVersion
                        ) {
-                        versionCreationRequest = missingVersion
-                        versionRequestStatus = "线上缺少版本 \(missingVersion)，请先创建版本。"
+                        loadVersions(forMissingVersion: missingVersion)
                     } else {
                         alertMessage = "脚本执行失败，退出码 \(status)。请查看执行日志。"
                     }
@@ -1415,7 +1417,7 @@ private final class AppStoreReleaseModel {
         }
     }
 
-    private func runVersionRequest(command: String, versionString: String?) {
+    private func runVersionRequest(creating versionString: String? = nil, missingVersion: String? = nil) {
         guard !isVersionRequestRunning, !isRunning, configuration != nil else { return }
         guard saveConfiguration() else { return }
         guard let scriptURL = AppStoreReleaseConfigurationFile.scriptURL(named: "app_store_versions") else {
@@ -1423,11 +1425,12 @@ private final class AppStoreReleaseModel {
             return
         }
 
+        let command = versionString == nil ? "list" : "create"
         isVersionRequestRunning = true
         versionRequestStatus = command == "create" ? "正在创建 App Store 版本" : "正在读取 App Store Connect 版本"
         operationStatus = versionRequestStatus
         operationStatusSystemImage = "terminal"
-        output = ""
+        if missingVersion == nil { output = "" }
         let outputURL = storageDirectoryURL.appending(path: "app_store_versions-\(UUID().uuidString).json")
         var arguments = [
             "-l",
@@ -1461,18 +1464,20 @@ private final class AppStoreReleaseModel {
                 defer { try? FileManager.default.removeItem(at: outputURL) }
                 guard status == 0 else {
                     isVersionRequestRunning = false
-                    versionRequestStatus = "版本操作失败，请查看执行日志。"
+                    versionListing = nil
+                    versionRequestStatus = AppStoreVersion.errorMessage(in: result.output)
+                        ?? "App Store Connect 版本操作失败，请刷新后重试。"
                     operationStatus = "版本操作失败（退出码 \(status)）"
                     operationStatusSystemImage = "xmark.circle"
-                    alertMessage = output.isEmpty ? "App Store Connect 版本操作失败。" : output
+                    alertMessage = versionRequestStatus
                     return
                 }
                 let response = try JSONDecoder().decode(
                     AppStoreVersionsResponse.self,
                     from: Data(contentsOf: outputURL)
                 )
-                appStoreVersions = response.versions
-                if command == "create", let versionString {
+                versionListing = response
+                if let versionString {
                     var updatedConfiguration = configuration
                     updatedConfiguration?.app.versionString = versionString
                     if let updatedConfiguration {
@@ -1480,14 +1485,26 @@ private final class AppStoreReleaseModel {
                         _ = saveConfiguration()
                     }
                     versionRequestStatus = "版本 \(versionString) 已创建并设为当前上传目标。"
+                } else if let missingVersion, response.versions.contains(where: { $0.versionString == missingVersion }) {
+                    versionRequestStatus = "版本 \(missingVersion) 已出现在列表中，无需重复创建。"
                 } else {
                     versionRequestStatus = "已读取 \(response.versions.count) 个 iOS 版本。"
                 }
-                operationStatus = versionRequestStatus
-                operationStatusSystemImage = "checkmark.circle"
+                if let reason = response.creationBlockedReason {
+                    versionRequestStatus += reason
+                }
+                if let missingVersion {
+                    versionManagerRequest = response.canCreate(missingVersion) ? missingVersion : ""
+                    operationStatus = "物料未上传，请确认版本 \(missingVersion) 的状态。"
+                    operationStatusSystemImage = "exclamationmark.circle"
+                } else {
+                    operationStatus = versionRequestStatus
+                    operationStatusSystemImage = "checkmark.circle"
+                }
                 isVersionRequestRunning = false
             } catch {
                 isVersionRequestRunning = false
+                versionListing = nil
                 versionRequestStatus = "版本操作失败。"
                 operationStatus = "版本操作失败"
                 operationStatusSystemImage = "xmark.circle"
@@ -1503,7 +1520,7 @@ private final class AppStoreReleaseModel {
         guard oldConfiguration.map(versionContext) != versionContext(newConfiguration) else {
             return
         }
-        appStoreVersions = []
+        versionListing = nil
         versionRequestStatus = "配置已更新，请重新读取 App Store Connect 版本。"
     }
 

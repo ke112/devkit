@@ -1606,6 +1606,36 @@ struct DevKitTests {
         #expect(version.versionString == "2.1.0")
         #expect(version.stateDisplayName == "可供销售")
         #expect(version.releaseTypeDisplayName == "审核通过后")
+        #expect(!response.canCreate("2.1.0"))
+        #expect(response.canCreate("2.1.1"))
+    }
+
+    @Test func appStoreMissingVersionRespectsCreationBlockUntilRefresh() throws {
+        let data = Data(
+            """
+            {
+              "versions": [
+                {"id": "pending", "versionString": "3.6.0", "platform": "IOS", "appStoreState": "WAITING_FOR_REVIEW"}
+              ],
+              "creationBlockedReason": "3.6.0 等待审核"
+            }
+            """.utf8
+        )
+        let listing = try JSONDecoder().decode(AppStoreVersionsResponse.self, from: data)
+        let missing = try #require(AppStoreVersion.missingVersion(
+            in: #"{"error":"找不到 version_string=3.6.1 的 IOS 版本。"}"#,
+            expectedVersion: "3.6.1"
+        ))
+
+        #expect(!listing.canCreate(missing))
+        let refreshed = try JSONDecoder().decode(
+            AppStoreVersionsResponse.self,
+            from: Data("""
+            {"versions":[{"id":"ready","versionString":"3.6.0","platform":"IOS","appStoreState":"READY_FOR_DISTRIBUTION"}],
+             "creationBlockedReason":null}
+            """.utf8)
+        )
+        #expect(refreshed.canCreate(missing))
     }
 
     @Test func appStoreAppsDecodeAndFillOnlyEmptyVersion() throws {

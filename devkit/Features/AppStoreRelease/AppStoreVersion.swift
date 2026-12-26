@@ -19,7 +19,8 @@ struct AppStoreVersion: Codable, Equatable, Identifiable {
         case "IN_REVIEW": return "审核中"
         case "PENDING_DEVELOPER_RELEASE": return "等待开发者发布"
         case "PENDING_APPLE_RELEASE": return "等待 Apple 发布"
-        case "PROCESSING_FOR_APP_STORE": return "处理中"
+        case "PROCESSING_FOR_APP_STORE", "PROCESSING_FOR_DISTRIBUTION": return "处理中"
+        case "ACCEPTED": return "已接受"
         case "DEVELOPER_REJECTED": return "开发者拒绝"
         case "REJECTED": return "被拒绝"
         case "METADATA_REJECTED": return "元数据被拒绝"
@@ -88,6 +89,11 @@ struct AppStoreVersion: Codable, Equatable, Identifiable {
 
 struct AppStoreVersionsResponse: Codable, Equatable {
     let versions: [AppStoreVersion]
+    let creationBlockedReason: String?
+
+    func canCreate(_ versionString: String) -> Bool {
+        creationBlockedReason == nil && !versions.contains { $0.versionString == versionString }
+    }
 }
 
 struct AppStoreAppSummary: Codable, Equatable, Identifiable {

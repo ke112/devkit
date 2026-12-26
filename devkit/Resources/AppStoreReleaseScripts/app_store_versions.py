@@ -13,6 +13,7 @@ from pathlib import Path
 
 from upload_localizations import (
     EDITABLE_STATES,
+    AppStoreConnectApiError,
     AppStoreConnectClient,
     AppConfig,
     AuthConfig,
@@ -24,6 +25,25 @@ VERSION_PATTERN = re.compile(r"^[0-9]+(?:\.[0-9]+){0,2}$")
 CREATE_VISIBILITY_TIMEOUT_SECONDS = 60
 CREATE_VISIBILITY_POLL_INTERVAL_SECONDS = 2
 APP_VERSION_WORKERS = 16
+
+# 能编辑部分物料不代表可以新建版本，例如 WAITING_FOR_REVIEW。
+CREATION_BLOCKING_STATES = {
+    "PREPARE_FOR_SUBMISSION": "准备提交",
+    "READY_FOR_REVIEW": "可提交审核",
+    "WAITING_FOR_REVIEW": "等待审核",
+    "IN_REVIEW": "审核中",
+    "ACCEPTED": "已接受",
+    "PENDING_DEVELOPER_RELEASE": "等待开发者发布",
+    "PENDING_APPLE_RELEASE": "等待 Apple 发布",
+    "PROCESSING_FOR_APP_STORE": "处理中",
+    "PROCESSING_FOR_DISTRIBUTION": "处理中",
+    "DEVELOPER_REJECTED": "开发者拒绝",
+    "REJECTED": "被拒绝",
+    "METADATA_REJECTED": "元数据被拒绝",
+    "INVALID_BINARY": "构建版本无效",
+    "WAITING_FOR_EXPORT_COMPLIANCE": "等待出口合规",
+    "PENDING_CONTRACT": "协议待处理",
+}
 
 
 def parse_args() -> argparse.Namespace:
@@ -68,7 +88,7 @@ def serialize_version(item: dict[str, object]) -> dict[str, object]:
         "id": str(item.get("id") or ""),
         "versionString": str(attributes.get("versionString") or ""),
         "platform": str(attributes.get("platform") or ""),
-        "appStoreState": str(attributes.get("appStoreState") or ""),
+        "appStoreState": str(attributes.get("appStoreState") or attributes.get("appVersionState") or ""),
         "createdDate": attributes.get("createdDate"),
         "releaseType": attributes.get("releaseType"),
         "earliestReleaseDate": attributes.get("earliestReleaseDate"),
@@ -84,6 +104,27 @@ def list_versions(client: AppStoreConnectClient, app_config: AppConfig) -> list[
         (serialize_version(item) for item in versions),
         key=lambda item: str(item.get("createdDate") or ""),
         reverse=True,
+    )
+
+
+def creation_blocked_reason(versions: list[dict[str, object]]) -> str | None:
+    """只对当前平台最新版本的已知未发布状态拦截，未知状态由 Apple 判定。"""
+    if not versions:
+        return None
+    current = versions[0]
+    state = str(current["appStoreState"])
+    label = CREATION_BLOCKING_STATES.get(state)
+    if not label:
+        return None
+    if state == "PENDING_DEVELOPER_RELEASE":
+        action = "请先在 App Store Connect 中确认发布安排。"
+    elif state in EDITABLE_STATES - {"WAITING_FOR_REVIEW"}:
+        action = "请先在 App Store Connect 中处理该版本。"
+    else:
+        action = ""
+    return (
+        f'iOS 版本 {current["versionString"]} 处于「{label}」状态，暂时无法新增版本。'
+        f"{action}待该版本可分发后，请点击「刷新」。"
     )
 
 
@@ -239,16 +280,27 @@ def main() -> int:
         existing = list_versions(client, app_config)
         if any(item["versionString"] == version_string for item in existing):
             raise ValueError(f"版本 {version_string} 已存在，不能重复创建。")
-        client.request_json(
-            "POST",
-            "/v1/appStoreVersions",
-            payload=version_payload(app_config.app_id, version_string, app_config.platform),
-        )
+        reason = creation_blocked_reason(existing)
+        if reason:
+            raise ValueError(reason)
+        try:
+            client.request_json(
+                "POST",
+                "/v1/appStoreVersions",
+                payload=version_payload(app_config.app_id, version_string, app_config.platform),
+            )
+        except AppStoreConnectApiError as exc:
+            if "[409/ENTITY_ERROR.RELATIONSHIP.INVALID]" not in str(exc) or "in the current state" not in str(exc):
+                raise
+            raise ValueError(
+                f"App Store Connect 当前不允许创建版本 {version_string}（409）。"
+                "请刷新版本列表，确认当前 iOS 版本已可分发。",
+            ) from exc
         versions = wait_for_created_version(client, app_config, version_string)
     else:
         versions = list_versions(client, app_config)
 
-    response = {"versions": versions}
+    response = {"versions": versions, "creationBlockedReason": creation_blocked_reason(versions)}
     output_path.write_text(json.dumps(response, ensure_ascii=False), encoding="utf-8")
     print(f"已读取 {len(response['versions'])} 个 iOS 版本。")
     return 0
