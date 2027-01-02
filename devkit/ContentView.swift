@@ -10,6 +10,11 @@ struct ContentView: View {
     private let preferencesDefaults: UserDefaults
 
     @State private var featureSettings: [HomeFeatureSetting]
+    @State private var pgyerUploadJob = DeveloperScriptJob()
+    @State private var iosAppIconJob = DeveloperScriptJob()
+    @State private var pgyerArchive: URL?
+    @State private var iconSource: URL?
+    @State private var iconOutputParent = URL.desktopDirectory
 
     init(preferencesDefaults: UserDefaults = .standard) {
         self.preferencesDefaults = preferencesDefaults
@@ -70,6 +75,10 @@ struct ContentView: View {
                     ImageOverlayView()
                 case .appStoreRelease:
                     AppStoreReleaseView()
+                case .pgyerUpload:
+                    PgyerUploadView(job: pgyerUploadJob, archive: $pgyerArchive)
+                case .iosAppIcon:
+                    IOSAppIconView(job: iosAppIconJob, source: $iconSource, outputParent: $iconOutputParent)
                 case .tinyPNG:
                     TinyPNGView()
                 case .lubanCompression:
@@ -102,6 +111,8 @@ enum DevKitFeature: String, CaseIterable, Codable, Hashable, Identifiable {
     case simulatorManagement
     case imageOverlay
     case appStoreRelease
+    case pgyerUpload
+    case iosAppIcon
     case tinyPNG
     case lubanCompression
     case webPConversion
@@ -120,6 +131,10 @@ enum DevKitFeature: String, CaseIterable, Codable, Hashable, Identifiable {
             "图片叠加"
         case .appStoreRelease:
             "iOS App 发版"
+        case .pgyerUpload:
+            "蒲公英安装包上传"
+        case .iosAppIcon:
+            "iOS 图标生成"
         case .tinyPNG:
             "TinyPNG 图片压缩"
         case .lubanCompression:
@@ -145,6 +160,10 @@ enum DevKitFeature: String, CaseIterable, Codable, Hashable, Identifiable {
             "叠加对比两张截图"
         case .appStoreRelease:
             "上传构建并提交审核"
+        case .pgyerUpload:
+            "发布 IPA 与 APK 安装包"
+        case .iosAppIcon:
+            "从 PNG 生成 AppIcon.appiconset"
         case .tinyPNG:
             "压缩 PNG 与 JPEG"
         case .lubanCompression:
@@ -170,6 +189,10 @@ enum DevKitFeature: String, CaseIterable, Codable, Hashable, Identifiable {
             "square.stack.3d.up"
         case .appStoreRelease:
             "shippingbox.and.arrow.backward"
+        case .pgyerUpload:
+            "icloud.and.arrow.up"
+        case .iosAppIcon:
+            "app.badge"
         case .tinyPNG:
             "arrow.down.circle"
         case .lubanCompression:

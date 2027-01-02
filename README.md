@@ -1,6 +1,6 @@
 # DevKit
 
-DevKit 是一个原生 macOS 开发工具集合，包含 iOS 模拟器管理、图片叠加、制作证件照、去除图片水印、iOS App 发版、TinyPNG、Luban、WebP、媒体压缩和双色球选号。界面使用 SwiftUI，系统集成与图片处理使用 AppKit、ImageIO、AVFoundation 和 Foundation，Luban 图片压缩使用固定版本的 Luban 库。
+DevKit 是一个原生 macOS 开发工具集合，包含 iOS 模拟器管理、图片叠加、制作证件照、去除图片水印、iOS App 发版、蒲公英安装包上传、iOS 图标生成、TinyPNG、Luban、WebP、媒体压缩和双色球选号。界面使用 SwiftUI，系统集成与图片处理使用 AppKit、ImageIO、AVFoundation 和 Foundation，Luban 图片压缩使用固定版本的 Luban 库。
 
 ## 功能
 
@@ -31,6 +31,27 @@ DevKit 是一个原生 macOS 开发工具集合，包含 iOS 模拟器管理、�
 在「飞书表格」粘贴本次发版子表的链接，点「导入物料」。DevKit 只读取链接指定的子表，按「语言」匹配语种，导入 App 名、更新描述、副标题、推广文本、描述和关键词。缺少可选列或单元格为空时，保留对应的本地值。换文档、换子表或调整列顺序都无需重新配置。见[填表与接入说明](devkit/Resources/AppStoreReleaseScripts/feishu-import-guide.md)。
 
 右上角「示例配置」集中展示物料规则、App Store Connect 配置和飞书填表说明。在「物料规则」点「编辑本地规则」可修改通用规则。文档已有专属规则时，会打开该文档的规则文件。
+
+### 蒲公英安装包上传
+
+选择 IPA 或 APK，手动输入 API Key，或选择此前存入 DevKit 钥匙串的密钥。点「上传到蒲公英」并确认后，DevKit 才发送安装包。发布成功后可打开安装链接、二维码或后台。如果文件已上传但发布状态待确认，先到蒲公英后台核查。
+
+独立脚本依赖 `curl` 和 `jq`。可从 `PGYER_API_KEY` 环境变量或 `--key-stdin` 读取密钥，使用 `--no-open` 时只显示发布链接。
+
+~~~bash
+bash devkit/Resources/PgyerUpload/upload.sh --help
+bash devkit/Resources/PgyerUpload/upload.sh --no-open /path/to/build.ipa
+~~~
+
+### iOS 图标生成
+
+选择一张 1024 × 1024 的 PNG 和输出目录，点「生成图标」。DevKit 使用 ImageMagick 生成 18 张图标及 `Contents.json`。已有的 `AppIcon.appiconset` 会移至同级的 `AppIcon.backup.*` 目录，生成成功后可在 Finder 中查看结果。
+
+独立脚本默认输出到桌面，可用 `--output-parent` 选择已有目录。
+
+~~~bash
+bash devkit/Resources/IOSAppIcon/ios_logo.sh --output-parent /path/to/Assets.xcassets /path/to/icon.png
+~~~
 
 ### iOS 模拟器管理
 
@@ -138,6 +159,8 @@ xcodebuild test \
   -destination 'platform=macOS' \
   CODE_SIGNING_ALLOWED=NO
 ~~~
+
+使用 `python3 -B tests/test_developer_scripts.py` 运行两项独立脚本的离线回归。上传请求和浏览器均由测试替身处理，图标写入临时目录。
 
 ## 打包与安装
 

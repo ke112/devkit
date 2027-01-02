@@ -79,6 +79,7 @@ enum StreamingProcess {
         currentDirectoryURL: URL,
         cancellation: StreamingProcessCancellation? = nil,
         environment: [String: String] = [:],
+        standardInput: Pipe? = nil,
         onOutput: @escaping @Sendable (String) -> Void
     ) async throws -> StreamingProcessResult {
         try await withCheckedThrowingContinuation { continuation in
@@ -96,6 +97,9 @@ enum StreamingProcess {
             }
             process.standardOutput = outputPipe
             process.standardError = outputPipe
+            if let standardInput {
+                process.standardInput = standardInput
+            }
 
             outputPipe.fileHandleForReading.readabilityHandler = { handle in
                 let data = handle.availableData

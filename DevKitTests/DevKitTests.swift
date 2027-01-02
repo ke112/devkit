@@ -263,6 +263,8 @@ struct DevKitTests {
             HomeFeatureSetting(feature: .imageOverlay, isVisible: false),
             HomeFeatureSetting(feature: .simulatorManagement, isVisible: true),
             HomeFeatureSetting(feature: .appStoreRelease, isVisible: true),
+            HomeFeatureSetting(feature: .pgyerUpload, isVisible: true),
+            HomeFeatureSetting(feature: .iosAppIcon, isVisible: true),
             HomeFeatureSetting(feature: .tinyPNG, isVisible: true),
             HomeFeatureSetting(feature: .lubanCompression, isVisible: true),
             HomeFeatureSetting(feature: .webPConversion, isVisible: true),
@@ -283,6 +285,8 @@ struct DevKitTests {
             HomeFeatureSetting(feature: .imageOverlay, isVisible: false),
             HomeFeatureSetting(feature: .simulatorManagement, isVisible: true),
             HomeFeatureSetting(feature: .appStoreRelease, isVisible: true),
+            HomeFeatureSetting(feature: .pgyerUpload, isVisible: true),
+            HomeFeatureSetting(feature: .iosAppIcon, isVisible: true),
             HomeFeatureSetting(feature: .tinyPNG, isVisible: true),
             HomeFeatureSetting(feature: .lubanCompression, isVisible: true),
             HomeFeatureSetting(feature: .webPConversion, isVisible: true),
@@ -764,7 +768,11 @@ struct DevKitTests {
 
         #expect(
             settings.map(\.feature)
-                == [.imageOverlay, .simulatorManagement, .appStoreRelease, .tinyPNG, .lubanCompression, .webPConversion, .mediaCompression, .watermarkRemoval, .idPhoto, .lotteryPicker]
+                == [
+                    .imageOverlay, .simulatorManagement, .appStoreRelease, .pgyerUpload, .iosAppIcon,
+                    .tinyPNG, .lubanCompression, .webPConversion, .mediaCompression, .watermarkRemoval,
+                    .idPhoto, .lotteryPicker,
+                ]
         )
     }
 
